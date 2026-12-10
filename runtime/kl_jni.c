@@ -621,22 +621,31 @@ static const struct { const char *cls, *super; } g_supers[] = {
     {NULL, NULL},
 };
 
-static kl_jint klj_IsInstanceOf(void *env, void *obj, void *clazz) {
-    (void)env;
-    if (!obj) return 1;                       // null is an instance of everything
-    klj_object *o = klj_as_object(obj);
-    if (!o) return 0;
-    const char *want = klj_class_name(clazz);
-    if (strcmp(want, "java/lang/Object") == 0) return 1;
-
-    for (const char *cur = o->cls; cur; ) {
-        if (strcmp(cur, want) == 0) return 1;
+static uint8_t klj_class_assignable(const char *from, const char *to) {
+    if (strcmp(to, "java/lang/Object") == 0) return 1;
+    for (const char *cur = from; cur; ) {
+        if (strcmp(cur, to) == 0) return 1;
         const char *next = NULL;
         for (int i = 0; g_supers[i].cls; i++)
             if (strcmp(g_supers[i].cls, cur) == 0) { next = g_supers[i].super; break; }
         cur = next;
     }
     return 0;
+}
+
+static uint8_t klj_IsAssignableFrom(void *env, void *from, void *to) {
+    (void)env;
+    klj_object *source = klj_as_object(from), *target = klj_as_object(to);
+    if (!source || !target || strcmp(source->cls, KLJ_CLASS_CLASS) ||
+        strcmp(target->cls, KLJ_CLASS_CLASS)) return 0;
+    return klj_class_assignable(klj_class_name(from), klj_class_name(to));
+}
+
+static kl_jint klj_IsInstanceOf(void *env, void *obj, void *clazz) {
+    (void)env;
+    if (!obj) return 1;                       // null is an instance of everything
+    klj_object *o = klj_as_object(obj);
+    return o && klj_class_assignable(o->cls, klj_class_name(clazz));
 }
 
 // Strings. A jstring never crosses into real Java, so we are free to define the
@@ -1612,6 +1621,12 @@ static klj_val klj_GameActivity_sdkInt(void) {
 
 
 
+static klj_val klj_build_supported_abis(void) {
+    void *array = klj_new_array('L', KLJ_CLASS_STRING, 1);
+    ((void **)klj_arr(array)->data)[0] = kl_jni_new_string("arm64-v8a");
+    return (klj_val){.l = array};
+}
+
 static const klj_field g_fields[] = {
     // Audio. The PROPERTY_* values are the real Android key strings, so the
     // getProperty implementation can match on them rather than on our own names.
@@ -1824,6 +1839,7 @@ static const klj_field g_fields[] = {
     KLJ_FSTR("android/os/Build$VERSION", "INCREMENTAL", "SQ3A.220605.009.A1"),
     KLJ_FSTR("android/os/Build$VERSION", "CODENAME",    "REL"),
     KLJ_FSTR("android/os/Build", "MANUFACTURER", "Oculus"),
+    KLJ_FFN("android/os/Build", "SUPPORTED_ABIS", "[Ljava/lang/String;", klj_build_supported_abis),
     KLJ_FSTR("android/os/Build", "BRAND",        "oculus"),
     KLJ_FSTR("android/os/Build", "MODEL",        "Quest 2"),
     // The device codename, and it is "hollywood" rather than the "delmar" this
@@ -2135,6 +2151,7 @@ static void klj_build_tables(void) {
     ENV(DeleteLocalRef,       klj_DeleteLocalRef);
     ENV(DeleteWeakGlobalRef,  klj_ref_release);
     ENV(IsSameObject,         klj_IsSameObject);
+    ENV(IsAssignableFrom,     klj_IsAssignableFrom);
     ENV(IsInstanceOf,         klj_IsInstanceOf);
     ENV(NewString,            klj_NewString);
     ENV(GetStringChars,       klj_GetStringChars);
